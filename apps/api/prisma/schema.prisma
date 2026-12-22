@@ -1,0 +1,1108 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// Enums
+// ============================================================================
+
+enum OperatorStatus {
+  ACTIVE
+  SUSPENDED
+  ONBOARDING
+}
+
+enum UserStatus {
+  ACTIVE
+  DISABLED
+  PENDING_VERIFICATION
+}
+
+enum RoleCode {
+  PASSENGER
+  COUNTER_OPERATOR
+  COUNTER_SUPERVISOR
+  OPERATOR_ADMIN
+  TICKET_CHECKER
+  PLATFORM_SUPER_ADMIN
+}
+
+enum SeatElementType {
+  SEATER
+  SLEEPER
+  DRIVER
+  DOOR
+  STAIRS
+  AISLE_VOID
+  TOILET
+}
+
+enum BusStatus {
+  ACTIVE
+  MAINTENANCE
+  RETIRED
+}
+
+enum CounterStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum RouteStatus {
+  ACTIVE
+  DRAFT
+  ARCHIVED
+}
+
+enum ScheduleStatus {
+  ACTIVE
+  PAUSED
+  ARCHIVED
+}
+
+enum ScheduleExceptionAction {
+  SKIP
+  OVERRIDE_BUS
+  OVERRIDE_FARE
+  OVERRIDE_TIME
+}
+
+enum TripStatus {
+  SCHEDULED
+  BOARDING
+  DELAYED
+  DEPARTED
+  COMPLETED
+  CANCELLED
+}
+
+enum TripAssignmentRole {
+  TICKET_CHECKER
+  DRIVER
+  SUPERVISOR
+}
+
+enum SeatQuotaType {
+  PUBLIC
+  COUNTER_ONLY
+  VIP_HOLD
+  BLOCKED
+}
+
+enum AllocationType {
+  LOCK
+  BOOKING
+}
+
+enum AllocationStatus {
+  ACTIVE
+  RELEASED
+  CANCELLED
+}
+
+enum LockStatus {
+  ACTIVE
+  CONVERTED
+  RELEASED
+  EXPIRED
+}
+
+enum BookingChannel {
+  ONLINE
+  COUNTER
+}
+
+enum BookingStatus {
+  PENDING_PAYMENT
+  CONFIRMED
+  EXPIRED
+  CANCELLED
+  PARTIALLY_CANCELLED
+  REFUND_PENDING
+  REFUNDED
+}
+
+enum BookingItemStatus {
+  ACTIVE
+  CANCELLED
+  REFUNDED
+}
+
+enum BoardingStatus {
+  NOT_BOARDED
+  BOARDED
+  NO_SHOW
+  REVOKED
+}
+
+enum ScanMode {
+  ONLINE
+  OFFLINE_SYNC
+}
+
+enum ScanResult {
+  VALID
+  DUPLICATE
+  DUPLICATE_OFFLINE_CONFLICT
+  INVALID_SIG
+  WRONG_TRIP
+  REVOKED
+  WRONG_SEGMENT
+  EXPIRED
+}
+
+enum PaymentProvider {
+  SSLCOMMERZ
+  BKASH_DIRECT
+  NAGAD_DIRECT
+  CASH
+  MANUAL_BANK
+}
+
+enum PaymentStatus {
+  INITIATED
+  PENDING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+  CONFLICT_REFUND_REQUIRED
+}
+
+enum RefundStatus {
+  REQUESTED
+  APPROVED
+  PROCESSING
+  SUCCEEDED
+  FAILED
+  MANUAL_REQUIRED
+}
+
+enum CounterShiftStatus {
+  OPEN
+  CLOSED
+  RECONCILED
+}
+
+enum LedgerEntryType {
+  SALE_ONLINE
+  SALE_COUNTER_CASH
+  GATEWAY_FEE
+  COMMISSION
+  REFUND
+  CASH_HANDOVER
+  ADJUSTMENT
+}
+
+// ============================================================================
+// A. Tenancy & Operator Configuration
+// ============================================================================
+
+model Operator {
+  id        String         @id @default(uuid()) @db.Uuid
+  code      String         @unique
+  name      String
+  legalName String?        @map("legal_name")
+  status    OperatorStatus @default(ONBOARDING)
+  timezone  String         @default("Asia/Dhaka")
+  currency  String         @default("BDT")
+  createdAt DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  settings            OperatorSetting?
+  userRoles           UserOperatorRole[]
+  busClasses          BusClass[]
+  seatLayoutTemplates SeatLayoutTemplate[]
+  buses               Bus[]
+  stops               Stop[]
+  counters            Counter[]
+  routes              Route[]
+  fareMatrices        FareMatrix[]
+  scheduleTemplates   ScheduleTemplate[]
+  trips               Trip[]
+  seatLocks           SeatLock[]
+  bookings            Booking[]
+  tickets             Ticket[]
+  paymentTransactions PaymentTransaction[]
+  refundTransactions  RefundTransaction[]
+  counterShifts       CounterShift[]
+  ledgerEntries       LedgerEntry[]
+  auditLogs           AuditLog[]
+
+  @@map("operators")
+}
+
+model OperatorSetting {
+  operatorId           String   @id @map("operator_id") @db.Uuid
+  lockTtlSeconds       Int      @default(480) @map("lock_ttl_seconds")
+  maxSeatsPerBooking   Int      @default(4) @map("max_seats_per_booking")
+  onlineCutoffMinutes  Int      @default(30) @map("online_cutoff_minutes")
+  quotaReleaseMinutes  Int      @default(120) @map("quota_release_minutes")
+  cancellationPolicy   Json?    @map("cancellation_policy_json")
+  brandConfig          Json?    @map("brand_config_json")
+  smsSenderId          String?  @map("sms_sender_id")
+  activeQrKid          String   @default("k1-dev") @map("active_qr_kid")
+  supportPhone         String?  @map("support_phone")
+  supportEmail         String?  @map("support_email")
+  updatedAt            DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  operator Operator @relation(fields: [operatorId], references: [id], onDelete: Restrict)
+
+  @@map("operator_settings")
+}
+
+// ============================================================================
+// B. Identity, Sessions & RBAC
+// ============================================================================
+
+model User {
+  id              String     @id @default(uuid()) @db.Uuid
+  phoneE164       String?    @unique @map("phone_e164")
+  email           String?    @unique
+  fullName        String?    @map("full_name")
+  passwordHash    String?    @map("password_hash")
+  preferredLocale String     @default("bn-BD") @map("preferred_locale")
+  status          UserStatus @default(ACTIVE)
+  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  operatorRoles    UserOperatorRole[]
+  refreshSessions  RefreshSession[]
+  tripAssignments  TripAssignment[]
+  seatLocks        SeatLock[]
+  bookings         Booking[]
+  counterShifts    CounterShift[]
+  ticketScans      TicketScan[]
+  boardedTickets   Ticket[]            @relation("BoardedByUser")
+  refundsRequested RefundTransaction[] @relation("RefundRequestedBy")
+  refundsApproved  RefundTransaction[] @relation("RefundApprovedBy")
+  auditLogs        AuditLog[]
+
+  @@map("users")
+}
+
+model Role {
+  id          String           @id @default(uuid()) @db.Uuid
+  code        RoleCode         @unique
+  name        String
+  description String?
+  permissions RolePermission[]
+  assignments UserOperatorRole[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String           @id @default(uuid()) @db.Uuid
+  code        String           @unique // e.g., "trips:write", "tickets:scan"
+  description String?
+  roles       RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String @map("role_id") @db.Uuid
+  permissionId String @map("permission_id") @db.Uuid
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+  @@map("role_permissions")
+}
+
+model UserOperatorRole {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  operatorId String   @map("operator_id") @db.Uuid
+  roleId     String   @map("role_id") @db.Uuid
+  counterId  String?  @map("counter_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  operator Operator @relation(fields: [operatorId], references: [id], onDelete: Restrict)
+  role     Role     @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  counter  Counter? @relation(fields: [counterId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, operatorId, roleId])
+  @@index([operatorId])
+  @@index([roleId])
+  @@index([counterId])
+  @@map("user_operator_roles")
+}
+
+model RefreshSession {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  familyId   String    @map("family_id") @db.Uuid
+  tokenHash  String    @unique @map("token_hash")
+  deviceInfo String?   @map("device_info")
+  ipAddress  String?   @map("ip_address")
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(6)
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(6)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@index([expiresAt])
+  @@map("refresh_sessions")
+}
+
+model OtpChallenge {
+  id         String    @id @default(uuid()) @db.Uuid
+  phoneHash  String    @map("phone_hash")
+  codeHash   String    @map("code_hash")
+  purpose    String
+  attempts   Int       @default(0)
+  maxAttempt Int       @default(5) @map("max_attempts")
+  ipAddress  String?   @map("ip_address")
+  consumedAt DateTime? @map("consumed_at") @db.Timestamptz(6)
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(6)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([phoneHash, purpose, createdAt])
+  @@index([expiresAt])
+  @@map("otp_challenges")
+}
+
+// ============================================================================
+// C. Fleet & Data-Driven 3D Seat Layouts
+// ============================================================================
+
+model BusClass {
+  id            String   @id @default(uuid()) @db.Uuid
+  operatorId    String   @map("operator_id") @db.Uuid
+  code          String
+  name          String
+  amenities     Json?    @map("amenities_json")
+  shellModelUrl String?  @map("shell_model_url")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  operator          Operator             @relation(fields: [operatorId], references: [id], onDelete: Restrict)
+  layoutTemplates   SeatLayoutTemplate[]
+  buses             Bus[]
+  fareMatrices      FareMatrix[]
+  scheduleTemplates ScheduleTemplate[]
+
+  @@unique([operatorId, code])
+  @@index([operatorId])
+  @@map("bus_classes")
+}
+
+model SeatLayoutTemplate {
+  id              String   @id @default(uuid()) @db.Uuid
+  operatorId      String   @map("operator_id") @db.Uuid
+  busClassId      String   @map("bus_class_id") @db.Uuid
+  name            String
+  version         Int      @default(1)
+  deckCount       Int      @default(1) @map("deck_count")
+  gridRows        Int      @map("grid_rows")
+  gridCols        Int      @map("grid_cols")
+  cabinDimensions Json     @map("cabin_dimensions_json")
+  isLockedByUsage Boolean  @default(false) @map("is_locked_by_usage")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  operator Operator       @relation(fields: [operatorId], references: [id], onDelete: Restrict)
+  busClass BusClass       @relation(fields: [busClassId], references: [id], onDelete: Restrict)
+  decks    TemplateDeck[]
+  buses    Bus[]
+  trips    Trip[]
+
+  @@unique([operatorId, name, version])
+  @@index([operatorId])
+  @@index([busClassId])
+  @@map("seat_layout_templates")
+}
+
+model TemplateDeck {
+  id         String @id @default(uuid()) @db.Uuid
+  templateId String @map("template_id") @db.Uuid
+  deckNumber Int    @map("deck_number")
+  label      String
+  elevationY Float  @default(0) @map("elevation_y")
+  widthM     Float  @map("width_m")
+  lengthM    Float  @map("length_m")
+
+  template SeatLayoutTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  seats    TemplateSeat[]
+
+  @@unique([templateId, deckNumber])
+  @@index([templateId])
+  @@map("template_decks")
+}
+
+model TemplateSeat {
+  id         String          @id @default(uuid()) @db.Uuid
+  deckId     String          @map("deck_id") @db.Uuid
+  seatCode   String          @map("seat_code")
+  seatType   SeatElementType @map("seat_type")
+  gridRow    Int             @map("grid_row")
+  gridCol    Int             @map("grid_col")
+  posX       Float           @map("pos_x")
+  posY       Float           @map("pos_y")
+  posZ       Float           @map("pos_z")
+  yawDeg     Float           @default(0) @map("yaw_deg")
+  isBookable Boolean         @default(true) @map("is_bookable")
+  isWindow   Boolean         @default(false) @map("is_window")
+  isAisle    Boolean         @default(false) @map("is_aisle")
+  attributes Json?           @map("attributes_json")
+
+  deck      TemplateDeck @relation(fields: [deckId], references: [id], onDelete: Cascade)
+  tripSeats TripSeat[]
+
+  @@unique([deckId, seatCode])
+  @@index([deckId])
+  @@map("template_seats")
+}
+
+model Bus {
+  id                   String    @id @default(uuid()) @db.Uuid
+  operatorId           String    @map("operator_id") @db.Uuid
+  busClassId           String    @map("bus_class_id") @db.Uuid
+  seatLayoutTemplateId String    @map("seat_layout_template_id") @db.Uuid
+  registrationNo       String    @map("registration_no")
+  coachCode            String    @map("coach_code")
+  status               BusStatus @default(ACTIVE)
+  maintenanceNotes     String?   @map("maintenance_notes")
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  operator          Operator           @relation(fields: [operatorId], references: [id], onDelete: Restrict)
+  busClass          BusClass           @relation(fields: [busClassId], references: [id], onDelete: Restrict)
+  layoutTemplate    SeatLayoutTemplate @relation(fields: [seatLayoutTemplateId], references: [id], onDelete: Restrict)
+  scheduleTemplates ScheduleTemplate[]
+  trips             Trip[]
+
+  @@unique([operatorId, registrationNo])
+  @@unique([operatorId, coachCode])
+  @@index([operatorId])
+  @@index([busClassId])
+  @@index([seatLayoutTemplateId])
+  @@map("buses")
+}
+
+// ============================================================================
+// D. Network, Counters & Segment Fares
+// ============================================================================
+
+model Stop {
+  id         String   @id @default(uuid()) @db.Uuid
+  operatorId String   @map("operator_id") @db.Uuid
+  code       String
+  nameEn     String   @map("name_en")
+  nameBn     String?  @map("name_bn")
+  city       String
+  district   String
+  address    String?
+  latitude   Float?
+  longitude  Float?
+  isBoarding Boolean  @default(true) @map("is_boarding")
+  isDropping Boolean  @default(true) @map("is_dropping")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  operator      Operator     @relation(fields: [operatorId], references: [id], onDelete: Restrict)
+  counters      Counter[]
+  routeOrigins  Route[]      @relation("RouteOrigin")
+  routeDests    Route[]      @relation("RouteDestination")
+  routeStops    RouteStop[]
+  tripStops     TripStop[]
+  faresFrom     FareMatrix[] @relation("FareFromStop")
+  faresTo       FareMatrix[] @relation("FareToStop")
+  bookingsFrom  Booking[]    @relation("BookingFromStop")
+  bookingsTo    Booking[]    @relation("BookingToStop")
+
+  @@unique([operatorId, code])
+  @@index([operatorId])
+  @@index([district, city])
+  @@map("stops")
+}
+
+model Counter {
+  id             String        @id @default(uuid()) @db.Uuid
+  operatorId     String        @map("operator_id") @db.Uuid
+  stopId         String        @map("stop_id") @db.Uuid
+  code           String
+  name           String
+  address        String?
+  phone          String?
+  openingHours   Json?         @map("opening_hours_json")
+  printerProfile String?       @map("printer_profile")
+  status         CounterStatus @default(ACTIVE)
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  operator     Operator           @relation(fields: [operatorId], references: [id], onDelete: Restrict)
+  stop         Stop               @relation(fields: [stopId], references: [id], onDelete: Restrict)
+  staffRoles   UserOperatorRole[]
+  shifts       CounterShift[]
+  bookings     Booking[]
+
+  @@unique([operatorId, code])
+  @@index([operatorId])
+  @@index([stopId])
+  @@map("counters")
+}
+
+model Route {
+  id                   String      @id @default(uuid()) @db.Uuid
+  operatorId           String      @map("operator_id") @db.Uuid
+  pairGroupId          String?     @map("pair_group_id") @db.Uuid
+  code                 String
+  name                 String
+  originStopId         String      @map("origin_stop_id") @db.Uuid
+  destinationStopId    String      @map("destination_stop_id") @db.Uuid
+  distanceKm           Float?      @map("distance_km")
+  estimatedDurationMin Int?        @map("estimated_duration_min")
+  status               RouteStatus @default(DRAFT)
+  createdAt            DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  operator          Operator           @relation(fields: [operatorId], references: [id], onDelete: Restrict)
+  originStop        Stop               @relation("RouteOrigin", fields: [originStopId], references: [id], onDelete: Restrict)
+  destinationStop   Stop               @relation("RouteDestination", fields: [destinationStopId], references: [id], onDelete: Restrict)
+  stops             RouteStop[]
+  fareMatrices      FareMatrix[]
+  scheduleTemplates ScheduleTemplate[]
+  trips             Trip[]
+
+  @@unique([operatorId, code])
+  @@index([operatorId])
+  @@index([originStopId])
+  @@index([destinationStopId])
+  @@map("routes")
+}
+
+model RouteStop {
+  id                 String  @id @default(uuid()) @db.Uuid
+  routeId            String  @map("route_id") @db.Uuid
+  stopId             String  @map("stop_id") @db.Uuid
+  seqOrder           Int     @map("seq_order")
+  arrivalOffsetMin   Int     @map("arrival_offset_min")
+  departureOffsetMin Int     @map("departure_offset_min")
+  boardingAllowed    Boolean @default(true) @map("boarding_allowed")
+  droppingAllowed    Boolean @default(true) @map("dropping_allowed")
+
+  route Route @relation(fields: [routeId], references: [id], onDelete: Cascade)
+  stop  Stop  @relation(fields: [stopId], references: [id], onDelete: Restrict)
+
+  @@unique([routeId, seqOrder])
+  @@unique([routeId, stopId])
+  @@index([stopId])
+  @@map("route_stops")
+}
+
+model FareMatrix {
+  id            String          @id @default(uuid()) @db.Uuid
+  operatorId    String          @map("operator_id") @db.Uuid
+  routeId       String          @map("route_id") @db.Uuid
+  busClassId    String          @map("bus_class_id") @db.Uuid
+  fromStopId    String          @map("from_stop_id") @db.Uuid
+  toStopId      String          @map("to_stop_id") @db.Uuid
+  seatType      SeatElementType @default(SEATER) @map("seat_type")
+  baseFarePoisha Int            @map("base_fare_poisha") // 1 BDT = 100 poisha
+  priority      Int             @default(0)
+  label         String?
+  effectiveFrom DateTime        @map("effective_from") @db.Timestamptz(6)
+  effectiveTo   DateTime?       @map("effective_to") @db.Timestamptz(6)
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  operator Operator @relation(fields: [operatorId], references: [id], onDelete: Restrict)
+  route    Route    @relation(fields: [routeId], references: [id], onDelete: Restrict)
+  busClass BusClass @relation(fields: [busClassId], references: [id], onDelete: Restrict)
+  fromStop Stop     @relation("FareFromStop", fields: [fromStopId], references: [id], onDelete: Restrict)
+  toStop   Stop     @relation("FareToStop", fields: [toStopId], references: [id], onDelete: Restrict)
+
+  @@index([operatorId, routeId, busClassId, fromStopId, toStopId])
+  @@index([routeId])
+  @@index([busClassId])
+  @@index([fromStopId])
+  @@index([toStopId])
+  @@map("fare_matrices")
+}
+
+// ============================================================================
+// E. Scheduling & Trip Inventory
+// ============================================================================
+
+model ScheduleTemplate {
+  id                    String         @id @default(uuid()) @db.Uuid
+  operatorId            String         @map("operator_id") @db.Uuid
+  routeId               String         @map("route_id") @db.Uuid
+  busClassId            String         @map("bus_class_id") @db.Uuid
+  defaultBusId          String?        @map("default_bus_id") @db.Uuid
+  departureTimeLocal    String         @map("departure_time_local") // HH:mm in operator timezone
+  recurrenceRule        String         @map("recurrence_rule") // e.g., RRULE / weekday mask
+  effectiveFrom         DateTime       @map("effective_from") @db.Date
+  effectiveTo           DateTime?      @map("effective_to") @db.Date
+  onlineBookingOpenDays Int            @default(30) @map("online_booking_open_days")
+  status                ScheduleStatus @default(ACTIVE)
+  createdAt             DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  operator   Operator            @relation(fields: [operatorId], references: [id], onDelete: Restrict)
+  route      Route               @relation(fields: [routeId], references: [id], onDelete: Restrict)
+  busClass   BusClass            @relation(fields: [busClassId], references: [id], onDelete: Restrict)
+  defaultBus Bus?                @relation(fields: [defaultBusId], references: [id], onDelete: SetNull)
+  exceptions ScheduleException[]
+  trips      Trip[]
+
+  @@index([operatorId, status])
+  @@index([routeId])
+  @@index([busClassId])
+  @@index([defaultBusId])
+  @@map("schedule_templates")
+}
+
+model ScheduleException {
+  id                 String                  @id @default(uuid()) @db.Uuid
+  scheduleTemplateId String                  @map("schedule_template_id") @db.Uuid
+  exceptionDate      DateTime                @map("exception_date") @db.Date
+  action             ScheduleExceptionAction
+  payload            Json?                   @map("payload_json")
+  createdAt          DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  scheduleTemplate ScheduleTemplate @relation(fields: [scheduleTemplateId], references: [id], onDelete: Cascade)
+
+  @@unique([scheduleTemplateId, exceptionDate])
+  @@index([scheduleTemplateId])
+  @@map("schedule_exceptions")
+}
+
+model Trip {
+  id                   String     @id @default(uuid()) @db.Uuid
+  operatorId           String     @map("operator_id") @db.Uuid
+  scheduleTemplateId   String?    @map("schedule_template_id") @db.Uuid
+  routeId              String     @map("route_id") @db.Uuid
+  busId                String?    @map("bus_id") @db.Uuid
+  seatLayoutTemplateId String     @map("seat_layout_template_id") @db.Uuid
+  serviceDateLocal     DateTime   @map("service_date_local") @db.Date
+  departureAtUtc       DateTime   @map("departure_at_utc") @db.Timestamptz(6)
+  arrivalAtUtc         DateTime   @map("arrival_at_utc") @db.Timestamptz(6)
+  coachLabel           String?    @map("coach_label")
+  status               TripStatus @default(SCHEDULED)
+  createdAt            DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  operator         Operator           @relation(fields: [operatorId], references: [id], onDelete: Restrict)
+  scheduleTemplate ScheduleTemplate?  @relation(fields: [scheduleTemplateId], references: [id], onDelete: SetNull)
+  route            Route              @relation(fields: [routeId], references: [id], onDelete: Restrict)
+  bus              Bus?               @relation(fields: [busId], references: [id], onDelete: SetNull)
+  layoutTemplate   SeatLayoutTemplate @relation(fields: [seatLayoutTemplateId], references: [id], onDelete: Restrict)
+  tripStops        TripStop[]
+  tripSeats        TripSeat[]
+  assignments      TripAssignment[]
+  seatLocks        SeatLock[]
+  seatAllocations  SeatAllocation[]
+  bookings         Booking[]
+  ticketScans      TicketScan[]
+
+  @@index([operatorId, routeId, serviceDateLocal, status])
+  @@index([scheduleTemplateId])
+  @@index([busId])
+  @@index([seatLayoutTemplateId])
+  @@index([departureAtUtc])
+  @@map("trips")
+}
+
+model TripStop {
+  id                    String    @id @default(uuid()) @db.Uuid
+  tripId                String    @map("trip_id") @db.Uuid
+  stopId                String    @map("stop_id") @db.Uuid
+  seqOrder              Int       @map("seq_order")
+  scheduledArrivalUtc   DateTime  @map("scheduled_arrival_utc") @db.Timestamptz(6)
+  scheduledDepartureUtc DateTime  @map("scheduled_departure_utc") @db.Timestamptz(6)
+  actualArrivalUtc      DateTime? @map("actual_arrival_utc") @db.Timestamptz(6)
+
+  trip Trip @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  stop Stop @relation(fields: [stopId], references: [id], onDelete: Restrict)
+
+  @@unique([tripId, seqOrder])
+  @@unique([tripId, stopId])
+  @@index([stopId])
+  @@map("trip_stops")
+}
+
+model TripSeat {
+  id                   String          @id @default(uuid()) @db.Uuid
+  tripId               String          @map("trip_id") @db.Uuid
+  templateSeatId       String          @map("template_seat_id") @db.Uuid
+  seatCode             String          @map("seat_code")
+  seatType             SeatElementType @map("seat_type")
+  quotaType            SeatQuotaType   @default(PUBLIC) @map("quota_type")
+  fareAdjustmentPoisha Int             @default(0) @map("fare_adjustment_poisha")
+  isBookable           Boolean         @default(true) @map("is_bookable")
+
+  trip            Trip             @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  templateSeat    TemplateSeat     @relation(fields: [templateSeatId], references: [id], onDelete: Restrict)
+  seatAllocations SeatAllocation[]
+  bookingItems    BookingItem[]
+
+  @@unique([tripId, seatCode])
+  @@index([tripId])
+  @@index([templateSeatId])
+  @@map("trip_seats")
+}
+
+model TripAssignment {
+  tripId         String             @map("trip_id") @db.Uuid
+  userId         String             @map("user_id") @db.Uuid
+  assignmentRole TripAssignmentRole @map("assignment_role")
+  createdAt      DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  trip Trip @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([tripId, userId, assignmentRole])
+  @@index([userId])
+  @@map("trip_assignments")
+}
+
+// ============================================================================
+// F. Segment-Aware Locking, Booking & Ticketing
+// ============================================================================
+
+model SeatLock {
+  id              String         @id @default(uuid()) @db.Uuid
+  operatorId      String         @map("operator_id") @db.Uuid
+  tripId          String         @map("trip_id") @db.Uuid
+  holderUserId    String?        @map("holder_user_id") @db.Uuid
+  holderSessionId String         @map("holder_session_id")
+  source          BookingChannel @default(ONLINE)
+  idempotencyKey  String         @map("idempotency_key")
+  status          LockStatus     @default(ACTIVE)
+  expiresAtUtc    DateTime       @map("expires_at_utc") @db.Timestamptz(6)
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  operator    Operator         @relation(fields: [operatorId], references: [id], onDelete: Restrict)
+  trip        Trip             @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  holderUser  User?            @relation(fields: [holderUserId], references: [id], onDelete: SetNull)
+  allocations SeatAllocation[]
+
+  @@unique([operatorId, idempotencyKey])
+  @@index([tripId, status])
+  @@index([holderUserId])
+  @@index([expiresAtUtc])
+  @@map("seat_locks")
+}
+
+model SeatAllocation {
+  id             String                  @id @default(uuid()) @db.Uuid
+  tripId         String                  @map("trip_id") @db.Uuid
+  tripSeatId     String                  @map("trip_seat_id") @db.Uuid
+  segmentRange   Unsupported("int4range") @map("segment_range")
+  allocationType AllocationType          @map("allocation_type")
+  seatLockId     String?                 @map("seat_lock_id") @db.Uuid
+  bookingItemId  String?                 @map("booking_item_id") @db.Uuid
+  status         AllocationStatus        @default(ACTIVE)
+  expiresAtUtc   DateTime?               @map("expires_at_utc") @db.Timestamptz(6)
+  createdAt      DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  trip        Trip         @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  tripSeat    TripSeat     @relation(fields: [tripSeatId], references: [id], onDelete: Cascade)
+  seatLock    SeatLock?    @relation(fields: [seatLockId], references: [id], onDelete: SetNull)
+  bookingItem BookingItem? @relation(fields: [bookingItemId], references: [id], onDelete: SetNull)
+
+  @@index([tripId, tripSeatId])
+  @@index([tripSeatId])
+  @@index([seatLockId])
+  @@index([bookingItemId])
+  @@map("seat_allocations")
+}
+
+model Booking {
+  id             String         @id @default(uuid()) @db.Uuid
+  operatorId     String         @map("operator_id") @db.Uuid
+  pnrCode        String         @unique @map("pnr_code")
+  tripId         String         @map("trip_id") @db.Uuid
+  userId         String?        @map("user_id") @db.Uuid
+  counterId      String?        @map("counter_id") @db.Uuid
+  counterShiftId String?        @map("counter_shift_id") @db.Uuid
+  channel        BookingChannel
+  fromStopId     String         @map("from_stop_id") @db.Uuid
+  toStopId       String         @map("to_stop_id") @db.Uuid
+  fromSeq        Int            @map("from_seq")
+  toSeq          Int            @map("to_seq")
+  contactPhone   String         @map("contact_phone")
+  contactEmail   String?        @map("contact_email")
+  status         BookingStatus  @default(PENDING_PAYMENT)
+  subtotalPoisha Int            @map("subtotal_poisha")
+  discountPoisha Int            @default(0) @map("discount_poisha")
+  feePoisha      Int            @default(0) @map("fee_poisha")
+  vatPoisha      Int            @default(0) @map("vat_poisha")
+  totalPoisha    Int            @map("total_poisha")
+  currency       String         @default("BDT")
+  idempotencyKey String         @map("idempotency_key")
+  confirmedAtUtc DateTime?      @map("confirmed_at_utc") @db.Timestamptz(6)
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  operator      Operator             @relation(fields: [operatorId], references: [id], onDelete: Restrict)
+  trip          Trip                 @relation(fields: [tripId], references: [id], onDelete: Restrict)
+  user          User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
+  counter       Counter?             @relation(fields: [counterId], references: [id], onDelete: SetNull)
+  counterShift  CounterShift?        @relation(fields: [counterShiftId], references: [id], onDelete: SetNull)
+  fromStop      Stop                 @relation("BookingFromStop", fields: [fromStopId], references: [id], onDelete: Restrict)
+  toStop        Stop                 @relation("BookingToStop", fields: [toStopId], references: [id], onDelete: Restrict)
+  items         BookingItem[]
+  payments      PaymentTransaction[]
+  refunds       RefundTransaction[]
+  ledgerEntries LedgerEntry[]
+
+  @@unique([operatorId, idempotencyKey])
+  @@index([operatorId, createdAt])
+  @@index([tripId])
+  @@index([userId])
+  @@index([counterId])
+  @@index([counterShiftId])
+  @@index([fromStopId])
+  @@index([toStopId])
+  @@index([contactPhone, createdAt])
+  @@map("bookings")
+}
+
+model BookingItem {
+  id               String            @id @default(uuid()) @db.Uuid
+  bookingId        String            @map("booking_id") @db.Uuid
+  tripSeatId       String            @map("trip_seat_id") @db.Uuid
+  seatCodeSnapshot String            @map("seat_code_snapshot")
+  passengerName    String            @map("passenger_name")
+  passengerGender  String?           @map("passenger_gender")
+  farePoisha       Int               @map("fare_poisha")
+  status           BookingItemStatus @default(ACTIVE)
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  booking     Booking          @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  tripSeat    TripSeat         @relation(fields: [tripSeatId], references: [id], onDelete: Restrict)
+  ticket      Ticket?
+  allocations SeatAllocation[]
+
+  @@index([bookingId])
+  @@index([tripSeatId])
+  @@map("booking_items")
+}
+
+model Ticket {
+  id              String         @id @default(uuid()) @db.Uuid
+  operatorId      String         @map("operator_id") @db.Uuid
+  bookingItemId   String         @unique @map("booking_item_id") @db.Uuid
+  ticketNo        String         @unique @map("ticket_no")
+  qrJti           String         @unique @map("qr_jti")
+  qrKid           String         @map("qr_kid")
+  qrPayloadHash   String         @map("qr_payload_hash")
+  boardingStatus  BoardingStatus @default(NOT_BOARDED) @map("boarding_status")
+  boardedAtUtc    DateTime?      @map("boarded_at_utc") @db.Timestamptz(6)
+  boardedByUserId String?        @map("boarded_by_user_id") @db.Uuid
+  issuedAtUtc     DateTime       @default(now()) @map("issued_at_utc") @db.Timestamptz(6)
+
+  operator      Operator     @relation(fields: [operatorId], references: [id], onDelete: Restrict)
+  bookingItem   BookingItem  @relation(fields: [bookingItemId], references: [id], onDelete: Restrict)
+  boardedByUser User?        @relation("BoardedByUser", fields: [boardedByUserId], references: [id], onDelete: SetNull)
+  scans         TicketScan[]
+
+  @@index([operatorId])
+  @@index([boardedByUserId])
+  @@index([boardingStatus])
+  @@map("tickets")
+}
+
+model TicketScan {
+  id                 String     @id @default(uuid()) @db.Uuid
+  ticketId           String     @map("ticket_id") @db.Uuid
+  tripId             String     @map("trip_id") @db.Uuid
+  checkerUserId      String     @map("checker_user_id") @db.Uuid
+  deviceId           String?    @map("device_id")
+  scanMode           ScanMode   @map("scan_mode")
+  result             ScanResult
+  scannedAtDeviceUtc DateTime   @map("scanned_at_device_utc") @db.Timestamptz(6)
+  syncedAtUtc        DateTime   @default(now()) @map("synced_at_utc") @db.Timestamptz(6)
+  geoLat             Float?     @map("geo_lat")
+  geoLng             Float?     @map("geo_lng")
+
+  ticket      Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  trip        Trip   @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  checkerUser User   @relation(fields: [checkerUserId], references: [id], onDelete: Restrict)
+
+  @@index([ticketId])
+  @@index([tripId, scannedAtDeviceUtc])
+  @@index([checkerUserId])
+  @@map("ticket_scans")
+}
+
+// ============================================================================
+// G. Payments, Refunds, Counter Shifts & Immutable Ledger
+// ============================================================================
+
+model PaymentTransaction {
+  id                 String          @id @default(uuid()) @db.Uuid
+  operatorId         String          @map("operator_id") @db.Uuid
+  bookingId          String          @map("booking_id") @db.Uuid
+  provider           PaymentProvider
+  tranId             String          @unique @map("tran_id")
+  providerValId      String?         @map("provider_val_id")
+  amountPoisha       Int             @map("amount_poisha")
+  currency           String          @default("BDT")
+  status             PaymentStatus   @default(INITIATED)
+  verifiedServerSide Boolean         @default(false) @map("verified_server_side")
+  initiatedAtUtc     DateTime        @default(now()) @map("initiated_at_utc") @db.Timestamptz(6)
+  completedAtUtc     DateTime?       @map("completed_at_utc") @db.Timestamptz(6)
+
+  operator      Operator              @relation(fields: [operatorId], references: [id], onDelete: Restrict)
+  booking       Booking               @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  webhookEvents PaymentWebhookEvent[]
+  refunds       RefundTransaction[]
+
+  @@index([operatorId])
+  @@index([bookingId])
+  @@index([status, initiatedAtUtc])
+  @@map("payment_transactions")
+}
+
+model PaymentWebhookEvent {
+  id                   String          @id @default(uuid()) @db.Uuid
+  paymentTransactionId String?         @map("payment_transaction_id") @db.Uuid
+  provider             PaymentProvider
+  eventKey             String          @unique @map("event_key")
+  tranId               String          @map("tran_id")
+  rawPayload           Json            @map("raw_payload_json")
+  signatureValid       Boolean         @map("signature_valid")
+  processedAtUtc       DateTime?       @map("processed_at_utc") @db.Timestamptz(6)
+  processingError      String?         @map("processing_error")
+  receivedAtUtc        DateTime        @default(now()) @map("received_at_utc") @db.Timestamptz(6)
+
+  paymentTransaction PaymentTransaction? @relation(fields: [paymentTransactionId], references: [id], onDelete: SetNull)
+
+  @@index([paymentTransactionId])
+  @@index([tranId])
+  @@map("payment_webhook_events")
+}
+
+model RefundTransaction {
+  id                     String       @id @default(uuid()) @db.Uuid
+  operatorId             String       @map("operator_id") @db.Uuid
+  bookingId              String       @map("booking_id") @db.Uuid
+  paymentTransactionId   String?      @map("payment_transaction_id") @db.Uuid
+  requestedByUserId      String       @map("requested_by_user_id") @db.Uuid
+  approvedByUserId       String?      @map("approved_by_user_id") @db.Uuid
+  refundAmountPoisha     Int          @map("refund_amount_poisha")
+  cancellationFeePoisha  Int          @default(0) @map("cancellation_fee_poisha")
+  method                 String
+  providerRef            String?      @map("provider_ref")
+  status                 RefundStatus @default(REQUESTED)
+  reason                 String
+  createdAt              DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  operator           Operator            @relation(fields: [operatorId], references: [id], onDelete: Restrict)
+  booking            Booking             @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  paymentTransaction PaymentTransaction? @relation(fields: [paymentTransactionId], references: [id], onDelete: SetNull)
+  requestedByUser    User                @relation("RefundRequestedBy", fields: [requestedByUserId], references: [id], onDelete: Restrict)
+  approvedByUser     User?               @relation("RefundApprovedBy", fields: [approvedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([operatorId, status])
+  @@index([bookingId])
+  @@index([paymentTransactionId])
+  @@index([requestedByUserId])
+  @@index([approvedByUserId])
+  @@map("refund_transactions")
+}
+
+model CounterShift {
+  id                 String             @id @default(uuid()) @db.Uuid
+  operatorId         String             @map("operator_id") @db.Uuid
+  counterId          String             @map("counter_id") @db.Uuid
+  operatorUserId     String             @map("operator_user_id") @db.Uuid
+  openedAtUtc        DateTime           @default(now()) @map("opened_at_utc") @db.Timestamptz(6)
+  closedAtUtc        DateTime?          @map("closed_at_utc") @db.Timestamptz(6)
+  openingFloatPoisha Int                @default(0) @map("opening_float_poisha")
+  expectedCashPoisha Int?               @map("expected_cash_poisha")
+  countedCashPoisha  Int?               @map("counted_cash_poisha")
+  variancePoisha     Int?               @map("variance_poisha")
+  status             CounterShiftStatus @default(OPEN)
+
+  operator      Operator      @relation(fields: [operatorId], references: [id], onDelete: Restrict)
+  counter       Counter       @relation(fields: [counterId], references: [id], onDelete: Restrict)
+  operatorUser  User          @relation(fields: [operatorUserId], references: [id], onDelete: Restrict)
+  bookings      Booking[]
+  ledgerEntries LedgerEntry[]
+
+  @@index([operatorId, status])
+  @@index([counterId])
+  @@index([operatorUserId])
+  @@map("counter_shifts")
+}
+
+model LedgerEntry {
+  id             String          @id @default(uuid()) @db.Uuid
+  operatorId     String          @map("operator_id") @db.Uuid
+  entryType      LedgerEntryType @map("entry_type")
+  bookingId      String?         @map("booking_id") @db.Uuid
+  counterShiftId String?         @map("counter_shift_id") @db.Uuid
+  debitAccount   String          @map("debit_account")
+  creditAccount  String          @map("credit_account")
+  amountPoisha   Int             @map("amount_poisha")
+  note           String?
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  operator     Operator      @relation(fields: [operatorId], references: [id], onDelete: Restrict)
+  booking      Booking?      @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  counterShift CounterShift? @relation(fields: [counterShiftId], references: [id], onDelete: SetNull)
+
+  @@index([operatorId, createdAt])
+  @@index([bookingId])
+  @@index([counterShiftId])
+  @@map("ledger_entries")
+}
+
+// ============================================================================
+// H. Audit & Notification Logs
+// ============================================================================
+
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  operatorId  String?  @map("operator_id") @db.Uuid
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  actorRole   String?  @map("actor_role")
+  action      String
+  entityType  String   @map("entity_type")
+  entityId    String   @map("entity_id")
+  beforeJson  Json?    @map("before_json")
+  afterJson   Json?    @map("after_json")
+  ipAddress   String?  @map("ip_address")
+  userAgent   String?  @map("user_agent")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  operator  Operator? @relation(fields: [operatorId], references: [id], onDelete: SetNull)
+  actorUser User?     @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([operatorId, createdAt])
+  @@index([entityType, entityId])
+  @@index([actorUserId])
+  @@map("audit_logs")
+}
+
+model NotificationLog {
+  id              String   @id @default(uuid()) @db.Uuid
+  channel         String // SMS | EMAIL
+  template        String
+  recipientMasked String   @map("recipient_masked")
+  providerRef     String?  @map("provider_ref")
+  status          String
+  errorMessage    String?  @map("error_message")
+  attempts        Int      @default(0)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([status, createdAt])
+  @@map("notification_logs")
+}

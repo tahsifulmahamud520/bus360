@@ -1,0 +1,36 @@
+{
+  "name": "bus360",
+  "private": true,
+  "version": "0.1.0",
+  "description": "BUS360 - See Your Seat. Feel Your Journey. Production bus ticketing platform for Star Line Special Limited.",
+  "packageManager": "pnpm@10.0.0",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "dev:api": "pnpm --filter @bus360/api dev",
+    "dev:worker": "pnpm --filter @bus360/api dev:worker",
+    "dev:passenger": "pnpm --filter @bus360/web-passenger dev",
+    "dev:ops": "pnpm --filter @bus360/web-ops dev",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "lint": "pnpm -r lint",
+    "db:generate": "pnpm --filter @bus360/api prisma:generate",
+    "db:migrate": "pnpm --filter @bus360/api prisma:migrate",
+    "db:seed": "pnpm --filter @bus360/api prisma:seed",
+    "infra:up": "docker compose up -d",
+    "infra:down": "docker compose down"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@prisma/client",
+      "@prisma/engines",
+      "esbuild",
+      "prisma"
+    ]
+  }
+}
